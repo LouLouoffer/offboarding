@@ -175,16 +175,6 @@ class Collage:
         self.rgb = np.zeros((SIZE, SIZE, 3), np.float32)
         self.a = np.zeros((SIZE, SIZE), np.float32)
 
-    def _over(self, col, alpha):
-        """Composite col (HxWx3, 0-1) with alpha onto layer; overlap darkens slightly."""
-        under = self.a[..., None]
-        # translucent tape over tape: multiply-ish darkening where something lies beneath
-        mixed = col * (1 - 0.10 * under) + col * self.rgb * 0.10 * under
-        out_a = alpha + self.a * (1 - alpha)
-        num = mixed * alpha[..., None] + self.rgb * self.a[..., None] * (1 - alpha[..., None])
-        self.rgb = np.where(out_a[..., None] > 1e-5, num / np.maximum(out_a[..., None], 1e-5), 0)
-        self.a = out_a
-
     def tape(self, pts, color, alpha=0.9, torn=(), pat=None, pcol=None, pangle=0,
              pperiod=22, pwidth=0.35, shadow=0.20, crease=False, fiber=1.0):
         rng = self.rng
@@ -293,18 +283,27 @@ def paper(w, h, seed=7):
     return Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8), "RGB")
 
 
-def place(page, motif, box, shadow=True):
-    """Fit motif's alpha bbox into box (x, y, w, h), keep aspect, add soft page contact shadow."""
+def place(page, motif, box, shadow=True, rot=0):
+    """Fit motif's alpha bbox into box (x, y, w, h), keep aspect, add soft page contact shadow.
+
+    Returns (ox, oy, w, h, to_page) where to_page maps motif coords -> page coords (rot == 0 only).
+    """
     bb = motif.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
     m = motif.crop(bb)
+    if rot:
+        m = m.rotate(rot, resample=Image.BICUBIC, expand=True)
     x, y, w, h = box
     s = min(w / m.width, h / m.height)
     m = m.resize((max(1, int(m.width * s)), max(1, int(m.height * s))), Image.LANCZOS)
-    ox, oy = x + (w - m.width) // 2, y + (h - m.height) // 2
+    ox, oy = int(x + (w - m.width) // 2), int(y + (h - m.height) // 2)
     if shadow:
         a = m.getchannel("A")
         sh = Image.new("RGBA", m.size, (80, 66, 52, 0))
         sh.putalpha(a.point(lambda v: int(v * 0.16)).filter(ImageFilter.GaussianBlur(5)))
         page.alpha_composite(sh, (ox + 3, oy + 5))
     page.alpha_composite(m, (ox, oy))
-    return ox, oy, m.width, m.height
+
+    def to_page(px, py):
+        return ox + (px - bb[0]) * s, oy + (py - bb[1]) * s
+
+    return ox, oy, m.width, m.height, to_page
